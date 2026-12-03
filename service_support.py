@@ -17,6 +17,14 @@ class Problem(Exception):
         self.code = code
 
 
+class Pending(Exception):
+    """An accepted request that cannot finish yet; rendered as HTTP 202."""
+
+    def __init__(self, payload):
+        super().__init__('pending')
+        self.payload = payload
+
+
 def identifier(value, field):
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', value):
         raise Problem(400, 'invalid_' + field)
@@ -50,9 +58,19 @@ def write_transaction(db):
     try:
         yield
         db.commit()
+    except CommitAndRaise as exc:
+        db.commit()
+        raise exc.forward()
     except BaseException:
         db.rollback()
         raise
+
+
+class CommitAndRaise(Exception):
+    """Base for control-flow exceptions whose pending writes must be committed."""
+
+    def forward(self):
+        raise NotImplementedError
 
 
 def loopback_url(value):
@@ -90,6 +108,8 @@ class JsonHandler(BaseHTTPRequestHandler):
             payload = object_value(json.loads(raw), 'body')
             result = self.dispatch(self.path, payload)
             status, encoded = 200, canonical(result).encode('ascii')
+        except Pending as exc:
+            status, encoded = 202, canonical(exc.payload).encode('ascii')
         except Problem as exc:
             status, encoded = exc.status, canonical({'error': exc.code}).encode('ascii')
         except ValueError:

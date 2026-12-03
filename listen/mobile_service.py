@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import closing
 
 from listen.admission import pickup
+from listen.holds import HoldStore
 from listen.local_store import MobileStore
 from listen.playback import play
 from listen.settlement import SettlementResult, read_outcome, settle
@@ -17,6 +18,12 @@ class MobileRequestHandler(JsonHandler):
             if exc.status == 404:
                 return None
             raise
+
+    def _reveal_consult(self, session, permit_id, publication):
+        payload = {'session': session, 'permit_id': permit_id}
+        if publication is not None:
+            payload['publication'] = publication
+        return post_json(self.server.peer, '/reveal-holds/play', payload)
 
     def dispatch(self, path, data):
         if path == '/pickup':
@@ -39,7 +46,12 @@ class MobileRequestHandler(JsonHandler):
             with closing(open_database(self.server.database)) as db:
                 store = MobileStore(db)
                 if path == '/play':
-                    return play(store, session, permit_id, identifier(data.get('request_id'), 'request_id'))
+                    publication = data.get('publication')
+                    if publication is not None:
+                        object_value(publication, 'publication')
+                    return play(store, session, permit_id,
+                                identifier(data.get('request_id'), 'request_id'),
+                                publication, self._reveal_consult)
                 if path == '/settle':
                     return settle(store, session, permit_id, self._lookup).response()
                 if path == '/outcome':
@@ -54,6 +66,7 @@ class MobileRequestHandler(JsonHandler):
 def serve_mobile(database, port=0, web_url=None):
     with closing(open_database(database)) as db:
         MobileStore.install(db)
+        HoldStore.install(db)
     return LocalServer(port, MobileRequestHandler, database, web_url)
 
 

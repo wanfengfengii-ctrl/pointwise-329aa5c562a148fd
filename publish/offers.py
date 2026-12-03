@@ -2,6 +2,7 @@ from extract.catalog import ExcerptCatalog
 from extract.proofs import encode_proof
 from publish.approval import CoverageDecision, decide_offer
 from publish.issue_store import IssueStore, OfferRecord
+from publish.reveal_store import RevealStore
 from reconcile.accept import ReceiptAcceptor
 from recording.premiere_copy import SessionStore
 from recording.revisions import RevisionStore
@@ -16,12 +17,15 @@ class OfferService:
         self.catalog = ExcerptCatalog(db)
         self.issues = IssueStore(db)
         self.receipts = ReceiptAcceptor(db)
+        self.reveals = RevealStore(db)
 
     def offer(self, session, excerpt_id, channel, request_id):
         if channel not in ('web', 'mobile'):
             raise Problem(400, 'invalid_channel')
         with write_transaction(self.db):
             self.sessions.read_session(session)
+            if self.reveals.read_page_by_request(session, request_id) is not None:
+                raise Problem(409, 'request_id_business_conflict')
             previous = self.issues.read_offer(session, request_id)
             if previous is not None:
                 if (previous.excerpt_id, previous.channel) != (excerpt_id, channel):
@@ -32,6 +36,8 @@ class OfferService:
     def status(self, session, request_id):
         with write_transaction(self.db):
             self.sessions.read_session(session)
+            if self.reveals.read_page_by_request(session, request_id) is not None:
+                raise Problem(409, 'request_id_business_conflict')
             record = self.issues.read_offer(session, request_id)
             if record is None:
                 raise Problem(404, 'offer_not_found')

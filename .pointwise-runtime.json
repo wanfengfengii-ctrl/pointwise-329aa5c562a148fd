@@ -3,5 +3,5 @@
   "kind": "cli",
   "setup": [],
   "verify": ["python3", "-B", "check_project.py"],
-  "demo": ["python3", "-B", "-m", "unittest", "tests.test_teaser_settlement.SettlementTests.test_played_reply_lost", "tests.test_teaser_settlement.SettlementTests.test_late_play_after_unused", "tests.test_premiere.PremiereTests.test_open_after_premiere"]
+  "demo": ["python3", "-B", "-m", "unittest", "tests.test_teaser_settlement.SettlementTests.test_played_reply_lost", "tests.test_teaser_settlement.SettlementTests.test_late_play_after_unused", "tests.test_premiere.PremiereTests.test_open_after_premiere", "reveal_probe.RevealExample", "reveal_probe.RevealSuspensionExample"]
 }

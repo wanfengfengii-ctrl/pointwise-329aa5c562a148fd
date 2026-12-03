@@ -7,6 +7,8 @@ from extract.proofs import encode_proof
 from publish.issue_store import IssueStore
 from publish.offers import OfferService
 from publish.premiere import premiere
+from publish.reveal_store import RevealStore
+from publish.reveals import RevealService
 from reconcile.accept import ReceiptAcceptor
 from reconcile.book_store import BookStore
 from reconcile.session_book import SessionBookService
@@ -41,11 +43,15 @@ class WebRequestHandler(JsonHandler):
         with closing(open_database(self.server.database)) as db:
             return OfferService(db).accept_mobile_outcome(session, authoritative)
 
+    def _mobile_outcome_lookup(self, session, permit_id):
+        return post_json(self.server.peer, '/outcome', {'session': session, 'permit_id': permit_id})
+
     def _session_request(self, db, path, data):
         session = identifier(data.get('session'), 'session')
         spec = SessionStore(db).read_session(session)
         issues = IssueStore(db)
         catalog = ExcerptCatalog(db)
+        reveals = RevealService(db, self._mobile_outcome_lookup)
         match path:
             case '/session':
                 return {**asdict(spec), 'premiere_frozen_id': issues.read_premiere(session)}
@@ -64,10 +70,8 @@ class WebRequestHandler(JsonHandler):
             case '/status':
                 return OfferService(db).status(session, identifier(data.get('request_id'), 'request_id'))
             case '/public':
-                record = issues.read_offer(session, identifier(data.get('request_id'), 'request_id'))
-                if record is None or record.state != 'public':
-                    raise Problem(404, 'public_excerpt_not_found')
-                return record.response()
+                return self._public(db, reveals, issues, session,
+                                    identifier(data.get('request_id'), 'request_id'))
             case '/permit':
                 record = issues.read_permit(session, identifier(data.get('permit_id'), 'permit_id'))
                 if record is None:
@@ -81,13 +85,39 @@ class WebRequestHandler(JsonHandler):
                 return premiere(db, session, identifier(data.get('frozen_id'), 'frozen_id'))
             case '/book':
                 return SessionBookService(db).book(session, identifier(data.get('book_id'), 'book_id'))
+            case '/reveal-pages':
+                return reveals.submit(session, identifier(data.get('request_id'), 'request_id'),
+                                      identifier(data.get('excerpt_id'), 'excerpt_id'))
+            case '/reveal-pages/status':
+                return reveals.status(session, identifier(data.get('request_id'), 'request_id'))
+            case '/reveal-holds/play':
+                return self._reveal_play_check(db, reveals, session, data)
             case _:
                 raise Problem(404, 'route_not_found')
+
+    def _reveal_play_check(self, db, reveals, session, data):
+        permit_id = identifier(data.get('permit_id'), 'permit_id')
+        publication = data.get('publication')
+        if publication is not None:
+            object_value(publication, 'publication')
+        return reveals.play_check(session, permit_id, publication)
+
+    @staticmethod
+    def _public(db, reveals, issues, session, request_id):
+        record = issues.read_offer(session, request_id)
+        if record is not None:
+            if record.state != 'public':
+                raise Problem(404, 'public_excerpt_not_found')
+            return record.response()
+        page = RevealStore(db).read_page_by_request(session, request_id)
+        if page is None or page['state'] != 'public':
+            raise Problem(404, 'public_excerpt_not_found')
+        return page['result']
 
 
 def serve_web(database, port=0, mobile_url=None, defaults=DEFAULT_SAMPLE):
     with closing(open_database(database)) as db:
-        for store in (SessionStore, RevisionStore, ExcerptCatalog, IssueStore, BookStore):
+        for store in (SessionStore, RevisionStore, ExcerptCatalog, IssueStore, BookStore, RevealStore):
             store.install(db)
         initialize_sessions(db, defaults)
     return LocalServer(port, WebRequestHandler, database, mobile_url)
